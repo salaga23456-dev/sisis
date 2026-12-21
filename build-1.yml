@@ -1,0 +1,44 @@
+name: Build RPK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Сборка всех проектов
+        run: |
+          set -e
+          mkdir -p out
+          build_one() {
+            d="$1"; n="$2"
+            for m in debug release; do
+              if [ ! -f "$d/sign/$m/private.pem" ]; then
+                mkdir -p "$d/sign/$m"
+                openssl req -newkey rsa:2048 -nodes -keyout "$d/sign/$m/private.pem" -x509 -days 3650 -out "$d/sign/$m/certificate.pem" -subj "/CN=$n"
+              fi
+            done
+            (cd "$d" && npm install && npm run build && npm run release)
+            for f in "$d"/dist/*.rpk; do cp "$f" "out/$n-$(basename "$f")"; done
+          }
+          found=0
+          if [ -f package.json ]; then build_one . root; found=1; fi
+          for z in *.zip; do
+            [ -f "$z" ] || continue
+            name="${z%.zip}"
+            mkdir -p "_unz/$name"
+            unzip -q "$z" -d "_unz/$name"
+            pj=$(find "_unz/$name" -name package.json -not -path '*/node_modules/*' | head -1)
+            [ -n "$pj" ] || continue
+            build_one "$(dirname "$pj")" "$name"
+            found=1
+          done
+          if [ "$found" = 0 ]; then echo "Проект не найден (нужен package.json или zip в корне)"; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpk
+          path: out/*.rpk
